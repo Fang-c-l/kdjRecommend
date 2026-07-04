@@ -1,0 +1,4 @@
+interface:
+  display_name: "A股KDJ正弦筛选"
+  short_description: "筛选J线呈周期波动且处于低位的A股候选"
+  default_prompt: "Use $a-share-kdj-sine to screen A-share stocks whose 60-day KDJ J line follows a sine-like cycle and is currently at a 60-day low."
