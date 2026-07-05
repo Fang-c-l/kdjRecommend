@@ -834,8 +834,8 @@ HTML = r"""<!doctype html>
           <label for="sellMode">卖出价格口径</label>
           <select id="sellMode">
             <option value="open">第二天开盘价</option>
-            <option value="5m">第二天5分钟价</option>
-            <option value="10m">第二天10分钟价</option>
+            <option value="5m">第二天开盘后5分钟价</option>
+            <option value="10m">第二天开盘后10分钟价</option>
           </select>
         </div>
         <button id="applyStrategy">应用策略</button>

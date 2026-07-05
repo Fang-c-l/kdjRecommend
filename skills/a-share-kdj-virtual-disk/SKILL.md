@@ -32,6 +32,8 @@ Apply this rule exactly unless the user requests changes:
 - Buy each picked stock at that day's close using one slot.
 - If fewer than 5 stocks pass, leave unused slot cash idle.
 - Sell the next trading day at the open.
+- The user-selected sell scheme must support three options: next trading day's open price, next trading day's open-after-5-minute price, and next trading day's open-after-10-minute price.
+- Treat the open-after-5-minute price as the `09:35` 5-minute K-line close, and the open-after-10-minute price as the `09:40` 5-minute K-line close. Fall back to the next trading day's open when minute data is unavailable.
 - After selling, split the updated total cash into five equal slots and buy that day's refined picks at the close.
 - Repeat daily: morning sells yesterday's holdings, closing buys today's latest refined picks.
 - The profit curve shows account value change relative to the initial `500000`, not simple fixed-notional cumulative trade profit.
