@@ -286,6 +286,10 @@ def init_db(conn):
             sell_price real,
             sell_price_5m real,
             sell_price_10m real,
+            sell_date_3d text,
+            sell_price_3d real,
+            sell_price_3d_5m real,
+            sell_price_3d_10m real,
             shares real,
             buy_amount real,
             sell_amount real,
@@ -376,6 +380,7 @@ def simulate(conn, market_data):
         matches.sort(key=lambda row: (-row["sine_r2"], row["j_rank_60"], row["code"]))
         picks = pick_refined(matches)
         sell_date = next_date.get(buy_date)
+        sell_date_3d = next_date.get(sell_date) if sell_date else None
         slot_amount = cash / SLOT_COUNT if cash > 0 else 0.0
 
         for pick in picks:
@@ -411,6 +416,11 @@ def simulate(conn, market_data):
             if sell_idx is None:
                 continue
             sell_price = rows[sell_idx]["open"]
+            sell_price_3d = None
+            if sell_date_3d:
+                sell_idx_3d = by_date.get(sell_date_3d)
+                if sell_idx_3d is not None:
+                    sell_price_3d = rows[sell_idx_3d]["open"]
             if pick["code"] not in minute_price_cache:
                 try:
                     minute_price_cache[pick["code"]] = fetch_5min_price_map(stock_tuple[0]["symbol"])
@@ -420,6 +430,9 @@ def simulate(conn, market_data):
             minute_prices = minute_price_cache.get(pick["code"], {}).get(sell_date, {})
             sell_price_5m = minute_prices.get("09:35:00")
             sell_price_10m = minute_prices.get("09:40:00")
+            minute_prices_3d = minute_price_cache.get(pick["code"], {}).get(sell_date_3d, {}) if sell_date_3d else {}
+            sell_price_3d_5m = minute_prices_3d.get("09:35:00")
+            sell_price_3d_10m = minute_prices_3d.get("09:40:00")
             buy_price = pick["price"]
             buy_amount = min(slot_amount, cash)
             if buy_amount <= 0 or buy_price <= 0 or sell_price <= 0:
@@ -434,10 +447,11 @@ def simulate(conn, market_data):
                 """
                 insert into trades(
                     buy_date, sell_date, code, name, buy_price, sell_price,
-                    sell_price_5m, sell_price_10m, shares,
+                    sell_price_5m, sell_price_10m, sell_date_3d,
+                    sell_price_3d, sell_price_3d_5m, sell_price_3d_10m, shares,
                     buy_amount, sell_amount, profit, return_rate, market_cap, turnover_rate,
                     pct_change, j_rank_60, sine_r2, sine_amplitude, sine_period, k, d, j
-                ) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                ) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     buy_date,
@@ -448,6 +462,10 @@ def simulate(conn, market_data):
                     sell_price,
                     sell_price_5m,
                     sell_price_10m,
+                    sell_date_3d,
+                    sell_price_3d,
+                    sell_price_3d_5m,
+                    sell_price_3d_10m,
                     shares,
                     buy_amount,
                     sell_amount,
@@ -506,6 +524,27 @@ SELL_PRICE_FIELDS = {
     "open": "sell_price",
     "5m": "sell_price_5m",
     "10m": "sell_price_10m",
+    "open3": "sell_price_3d",
+    "5m3": "sell_price_3d_5m",
+    "10m3": "sell_price_3d_10m",
+}
+
+SELL_DATE_FIELDS = {
+    "open": "sell_date",
+    "5m": "sell_date",
+    "10m": "sell_date",
+    "open3": "sell_date_3d",
+    "5m3": "sell_date_3d",
+    "10m3": "sell_date_3d",
+}
+
+SELL_MODE_LABELS = {
+    "open": "第二天开盘",
+    "5m": "第二天5分钟",
+    "10m": "第二天10分钟",
+    "open3": "第三天开盘",
+    "5m3": "第三天5分钟",
+    "10m3": "第三天10分钟",
 }
 
 FIXED_RULE_STRATEGY = {
@@ -570,6 +609,7 @@ def simulate_strategy(conn, strategy):
             select
                 t.buy_date, t.sell_date, t.code, t.name, t.buy_price, t.sell_price,
                 t.sell_price as sell_price_open, t.sell_price_5m, t.sell_price_10m,
+                t.sell_date_3d, t.sell_price_3d, t.sell_price_3d_5m, t.sell_price_3d_10m,
                 t.market_cap, t.turnover_rate, t.pct_change, t.j_rank_60, t.sine_r2,
                 t.sine_amplitude, t.sine_period, t.k, t.d, t.j
             from trades t
@@ -601,11 +641,17 @@ def simulate_strategy(conn, strategy):
         row["sell_price_open"] = trade.get("sell_price_open")
         row["sell_price_5m"] = trade.get("sell_price_5m")
         row["sell_price_10m"] = trade.get("sell_price_10m")
+        row["sell_date_3d"] = trade.get("sell_date_3d")
+        row["sell_price_3d"] = trade.get("sell_price_3d")
+        row["sell_price_3d_5m"] = trade.get("sell_price_3d_5m")
+        row["sell_price_3d_10m"] = trade.get("sell_price_3d_10m")
         selected_field = SELL_PRICE_FIELDS[strategy["sell_mode"]]
         selected_price = trade.get(selected_field)
+        selected_date = trade.get(SELL_DATE_FIELDS[strategy["sell_mode"]])
         if selected_price:
+            row["sell_date"] = selected_date
             row["sell_price"] = selected_price
-            row["sell_price_source"] = {"open": "开盘", "5m": "5分钟", "10m": "10分钟"}[strategy["sell_mode"]]
+            row["sell_price_source"] = SELL_MODE_LABELS[strategy["sell_mode"]]
         else:
             row["sell_price"] = trade.get("sell_price_open")
             row["sell_price_source"] = "开盘"
@@ -836,6 +882,9 @@ HTML = r"""<!doctype html>
             <option value="open">第二天开盘价</option>
             <option value="5m">第二天开盘后5分钟价</option>
             <option value="10m">第二天开盘后10分钟价</option>
+            <option value="open3">第三天开盘价</option>
+            <option value="5m3">第三天开盘后5分钟价</option>
+            <option value="10m3">第三天开盘后10分钟价</option>
           </select>
         </div>
         <button id="applyStrategy">应用策略</button>
@@ -1062,12 +1111,12 @@ HTML = r"""<!doctype html>
       const isSell = type === "sells";
       const columns = isSell
         ? [
-            ["code","代码"],["name","名称"],["buy_amount","买入金额"],["buy_price","买入价"],["sell_price_open","开盘卖出价"],["sell_price_5m","5分钟价"],["sell_price_10m","10分钟价"],["sell_price","本次卖出价"],["sell_price_source","卖出口径"],["profit","收益"],["return_rate","收益率"],
+            ["code","代码"],["name","名称"],["buy_amount","买入金额"],["buy_price","买入价"],["sell_price_open","次日开盘价"],["sell_price_5m","次日5分钟价"],["sell_price_10m","次日10分钟价"],["sell_date_3d","第三天日期"],["sell_price_3d","第三天开盘价"],["sell_price_3d_5m","第三天5分钟价"],["sell_price_3d_10m","第三天10分钟价"],["sell_price","本次卖出价"],["sell_price_source","卖出口径"],["profit","收益"],["return_rate","收益率"],
             ["market_cap","市值"],["turnover_rate","换手率"],["pct_change","当天涨幅"],["j_rank_60","J排名"],["sine_r2","R方"],
             ["sine_amplitude","振幅"],["sine_period","周期"],["k","K"],["d","D"],["j","J"]
           ]
         : [
-            ["code","代码"],["name","名称"],["buy_amount","买入金额"],["price","买入价"],["sell_price_open","开盘卖出价"],["sell_price_5m","5分钟价"],["sell_price_10m","10分钟价"],["sell_price","本次卖出价"],["sell_price_source","卖出口径"],["market_cap","市值"],["turnover_rate","换手率"],["pct_change","当天涨幅"],
+            ["code","代码"],["name","名称"],["buy_amount","买入金额"],["price","买入价"],["sell_price_open","次日开盘价"],["sell_price_5m","次日5分钟价"],["sell_price_10m","次日10分钟价"],["sell_date_3d","第三天日期"],["sell_price_3d","第三天开盘价"],["sell_price_3d_5m","第三天5分钟价"],["sell_price_3d_10m","第三天10分钟价"],["sell_price","本次卖出价"],["sell_price_source","卖出口径"],["market_cap","市值"],["turnover_rate","换手率"],["pct_change","当天涨幅"],
             ["j_rank_60","J排名"],["sine_r2","R方"],["sine_amplitude","振幅"],["sine_period","周期"],["k","K"],["d","D"],["j","J"]
           ];
       const sort = state.sort[type];
@@ -1089,8 +1138,8 @@ HTML = r"""<!doctype html>
       const body = rows.length ? sortedRows.map(r => {
         const profitClass = Number(r.profit || 0) >= 0 ? "pos" : "neg";
         return isSell
-          ? `<tr><td>${r.code}</td><td>${r.name}</td><td>${fmtMoney(r.buy_amount)}</td><td>${fmtNum(r.buy_price)}</td><td>${fmtNum(r.sell_price_open)}</td><td>${fmtNum(r.sell_price_5m)}</td><td>${fmtNum(r.sell_price_10m)}</td><td>${fmtNum(r.sell_price)}</td><td>${r.sell_price_source || ""}</td><td class="${profitClass}">${fmtMoney(r.profit)}</td><td class="${profitClass}">${fmtPct(r.return_rate)}</td><td>${fmtNum(r.market_cap)}</td><td>${fmtNum(r.turnover_rate)}</td><td>${fmtNum(r.pct_change)}</td><td>${r.j_rank_60}</td><td>${fmtNum(r.sine_r2)}</td><td>${fmtNum(r.sine_amplitude)}</td><td>${r.sine_period}</td><td>${fmtNum(r.k)}</td><td>${fmtNum(r.d)}</td><td>${fmtNum(r.j)}</td></tr>`
-          : `<tr><td>${r.code}</td><td>${r.name}</td><td>${fmtMoney(r.buy_amount)}</td><td>${fmtNum(r.price)}</td><td>${fmtNum(r.sell_price_open)}</td><td>${fmtNum(r.sell_price_5m)}</td><td>${fmtNum(r.sell_price_10m)}</td><td>${fmtNum(r.sell_price)}</td><td>${r.sell_price_source || ""}</td><td>${fmtNum(r.market_cap)}</td><td>${fmtNum(r.turnover_rate)}</td><td>${fmtNum(r.pct_change)}</td><td>${r.j_rank_60}</td><td>${fmtNum(r.sine_r2)}</td><td>${fmtNum(r.sine_amplitude)}</td><td>${r.sine_period}</td><td>${fmtNum(r.k)}</td><td>${fmtNum(r.d)}</td><td>${fmtNum(r.j)}</td></tr>`;
+          ? `<tr><td>${r.code}</td><td>${r.name}</td><td>${fmtMoney(r.buy_amount)}</td><td>${fmtNum(r.buy_price)}</td><td>${fmtNum(r.sell_price_open)}</td><td>${fmtNum(r.sell_price_5m)}</td><td>${fmtNum(r.sell_price_10m)}</td><td>${r.sell_date_3d || ""}</td><td>${fmtNum(r.sell_price_3d)}</td><td>${fmtNum(r.sell_price_3d_5m)}</td><td>${fmtNum(r.sell_price_3d_10m)}</td><td>${fmtNum(r.sell_price)}</td><td>${r.sell_price_source || ""}</td><td class="${profitClass}">${fmtMoney(r.profit)}</td><td class="${profitClass}">${fmtPct(r.return_rate)}</td><td>${fmtNum(r.market_cap)}</td><td>${fmtNum(r.turnover_rate)}</td><td>${fmtNum(r.pct_change)}</td><td>${r.j_rank_60}</td><td>${fmtNum(r.sine_r2)}</td><td>${fmtNum(r.sine_amplitude)}</td><td>${r.sine_period}</td><td>${fmtNum(r.k)}</td><td>${fmtNum(r.d)}</td><td>${fmtNum(r.j)}</td></tr>`
+          : `<tr><td>${r.code}</td><td>${r.name}</td><td>${fmtMoney(r.buy_amount)}</td><td>${fmtNum(r.price)}</td><td>${fmtNum(r.sell_price_open)}</td><td>${fmtNum(r.sell_price_5m)}</td><td>${fmtNum(r.sell_price_10m)}</td><td>${r.sell_date_3d || ""}</td><td>${fmtNum(r.sell_price_3d)}</td><td>${fmtNum(r.sell_price_3d_5m)}</td><td>${fmtNum(r.sell_price_3d_10m)}</td><td>${fmtNum(r.sell_price)}</td><td>${r.sell_price_source || ""}</td><td>${fmtNum(r.market_cap)}</td><td>${fmtNum(r.turnover_rate)}</td><td>${fmtNum(r.pct_change)}</td><td>${r.j_rank_60}</td><td>${fmtNum(r.sine_r2)}</td><td>${fmtNum(r.sine_amplitude)}</td><td>${r.sine_period}</td><td>${fmtNum(r.k)}</td><td>${fmtNum(r.d)}</td><td>${fmtNum(r.j)}</td></tr>`;
       }).join("") : `<tr><td colspan="${columns.length}" class="empty">当天没有${title}记录</td></tr>`;
       return `<div class="operation-block"><h3 class="operation-title">${title}<span class="operation-count">${rows.length} 笔</span></h3><div class="tablewrap"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div></div>`;
     }
